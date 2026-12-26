@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#080b1d">
+<title>NEON RUSH 2.0</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#070918;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{display:grid;place-items:center}
+#gameShell{position:relative;width:min(100vw,56.25vh);height:min(100vh,177.78vw);max-height:100dvh;background:#090d25;overflow:hidden;isolation:isolate}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;top:calc(env(safe-area-inset-top) + 10px);left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+.hudbox{background:#101936d9;border:1px solid #5ceeff66;border-radius:16px;padding:8px 12px;font-size:14px;font-weight:850;box-shadow:0 0 18px #00d9ff18}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:22px;background:linear-gradient(180deg,#050817a8,#050817df);z-index:5}
+.panel{width:100%;max-width:370px;text-align:center;padding:26px 22px;border:1px solid #53eaff88;border-radius:25px;background:linear-gradient(145deg,#172047f5,#090e25f7);box-shadow:0 0 45px #00d9ff24}
+.logo{font-size:clamp(38px,10vw,54px);font-weight:1000;line-height:.95;letter-spacing:2px;color:#78f7ff;text-shadow:0 0 24px #00d9ff}
+.tag{margin-top:10px;color:#b8c7f7;font-size:12px;letter-spacing:3px;font-weight:800}
+.desc{color:#d5defd;font-size:14px;line-height:1.5;margin:18px 0}
+button{font:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.primary{width:100%;border:0;border-radius:15px;padding:15px 18px;background:linear-gradient(90deg,#21e5f5,#a56bff);color:#071024;font-weight:950;font-size:16px;box-shadow:0 8px 22px #00cfff22}
+.secondary{border:1px solid #6beeff66;border-radius:13px;padding:10px 14px;background:#111b3b;color:#eafaff;font-weight:800}
+.row{display:flex;gap:9px;margin-top:10px}.row>*{flex:1}
+.muted{color:#91a5dc;font-size:11px;margin-top:14px}
+#controls{position:absolute;z-index:3;bottom:calc(env(safe-area-inset-bottom) + 18px);left:0;right:0;padding:0 22px;display:flex;justify-content:space-between;pointer-events:none}
+.ctrl{pointer-events:auto;width:66px;height:58px;border:1px solid #70f3ff99;border-radius:18px;background:#101b40c9;color:#fff;font-size:26px;font-weight:900;box-shadow:0 0 20px #00dfff22}
+.hidden{display:none!important}
+#toast{position:absolute;z-index:4;top:18%;left:50%;transform:translateX(-50%);background:#111b3bee;border:1px solid #ffd85c99;border-radius:20px;padding:8px 14px;font-weight:850;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="gameShell">
+<canvas id="game" width="450" height="800"></canvas>
+<div id="hud" class="hidden">
+ <div class="hudbox">⭐ <span id="score">0</span></div>
+ <div class="hudbox">🪙 <span id="coins">0</span> <span style="opacity:.6">·</span> 🏆 <span id="best">0</span></div>
+</div>
+<div id="toast"></div>
+<div id="controls" class="hidden">
+ <button class="ctrl" id="left" aria-label="Levo">◀</button>
+ <button class="ctrl" id="right" aria-label="Desno">▶</button>
+</div>
+<div id="overlay">
+ <div class="panel" id="panel">
+  <div class="logo">NEON<br>RUSH</div><div class="tag">ARCADE DRIVE · 2.0</div>
+  <p class="desc">Izbegavaj saobraćaj, skupljaj novčiće i pokušaj da oboriš rekord. Koliko daleko možeš da stigneš?</p>
+  <button class="primary" id="startBtn" type="button">ZAPOČNI IGRU</button>
+  <div class="row"><button class="secondary" id="garageBtn" type="button">🚘 Garaža</button><button class="secondary" id="howBtn" type="button">❔ Kako se igra</button></div>
+  <div class="muted">Besplatna probna verzija · Čuvanje rekorda na ovom uređaju</div>
+ </div>
+</div>
+</div>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const W=450,H=800, lanes=[145,225,305];
+let state='menu',lane=1,score=0,runCoins=0,speed=5,frame=0,objects=[],roadOffset=0,last=0,raf=0;
+let totalCoins=Number(localStorage.getItem('nr2coins')||0);
+let best=Number(localStorage.getItem('nr2best')||0);
+let carChoice=Number(localStorage.getItem('nr2car')||0);
+const cars=[{name:'CYAN',body:'#21eaff',glow:'#00dfff'},{name:'VIOLET',body:'#b36aff',glow:'#a855f7'},{name:'GOLD',body:'#ffd34d',glow:'#ffb800'}];
+const stars=Array.from({length:70},()=>({x:Math.random()*W,y:Math.random()*H,r:.4+Math.random()*1.4}));
+function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function drawCar(l,y,color,glow){
+ const cx=lanes[l];ctx.save();ctx.shadowColor=glow;ctx.shadowBlur=20;
+ rounded(cx-25,y-42,50,84,13,color);
+ rounded(cx-18,y-30,36,27,7,'#101a38');
+ rounded(cx-19,y+10,38,19,6,'#17234b');
+ ctx.shadowBlur=0;ctx.fillStyle='#eaffff';ctx.fillRect(cx-20,y-35,9,5);ctx.fillRect(cx+11,y-35,9,5);
+ ctx.fillStyle='#ff477e';ctx.fillRect(cx-20,y+32,9,5);ctx.fillRect(cx+11,y+32,9,5);
+ ctx.fillStyle='#10152c';ctx.fillRect(cx-30,y-24,5,17);ctx.fillRect(cx+25,y-24,5,17);ctx.fillRect(cx-30,y+18,5,17);ctx.fillRect(cx+25,y+18,5,17);
+ ctx.restore();
+}
+function drawRoad(){
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#090d24');g.addColorStop(1,'#111a3d');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ stars.forEach(s=>{ctx.globalAlpha=.3;ctx.fillStyle='#8cefff';ctx.fillRect(s.x,s.y,s.r,s.r);ctx.globalAlpha=1;if(state==='playing'){s.y+=speed*.22;if(s.y>H)s.y=0}});
+ ctx.fillStyle='#111a3b';ctx.beginPath();ctx.moveTo(80,0);ctx.lineTo(370,0);ctx.lineTo(450,H);ctx.lineTo(0,H);ctx.closePath();ctx.fill();
+ ctx.save();ctx.strokeStyle='#39eaff';ctx.lineWidth=3;ctx.shadowColor='#00dfff';ctx.shadowBlur=12;
+ ctx.beginPath();ctx.moveTo(80,0);ctx.lineTo(0,H);ctx.moveTo(370,0);ctx.lineTo(450,H);ctx.stroke();
+ ctx.setLineDash([35,35]);ctx.lineDashOffset=-roadOffset;ctx.lineWidth=2;ctx.strokeStyle='#566caa';
+ ctx.beginPath();ctx.moveTo(177,0);ctx.lineTo(145,H);ctx.moveTo(273,0);ctx.lineTo(305,H);ctx.stroke();ctx.restore();
+ roadOffset=(roadOffset+speed*1.5)%70;
+ for(let i=0;i<8;i++){let y=(i*120+roadOffset*1.7)%H;let width=110+y*.15;ctx.fillStyle='#1b2850';ctx.fillRect(225-width,y,width*2,2)}
+}
+function drawObjects(){
+ for(const o of objects){
+  if(o.type==='car')drawCar(o.lane,o.y,'#ff438c','#ff277e');
+  else{const cx=lanes[o.lane];ctx.save();ctx.shadowColor='#ffd84c';ctx.shadowBlur=18;ctx.fillStyle='#ffd84c';ctx.beginPath();ctx.arc(cx,o.y,14,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff4b0';ctx.beginPath();ctx.arc(cx-4,o.y-4,4,0,Math.PI*2);ctx.fill();ctx.restore()}
+ }
+}
+function render(){
+ drawRoad();drawObjects();const c=cars[carChoice];drawCar(lane,675,c.body,c.glow);
+}
+function updateHud(){$('score').textContent=Math.floor(score);$('coins').textContent=runCoins;$('best').textContent=best}
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1300)}
+function spawn(){
+ let l=Math.floor(Math.random()*3);
+ // Don't create an impossible wall: only one obstacle or coin per spawn.
+ objects.push({lane:l,y:-65,type:Math.random()<.73?'car':'coin'});
+}
+function tick(now){
+ if(state!=='playing')return;
+ const dt=Math.min(2,(now-last)/16.67||1);last=now;frame++;
+ speed=Math.min(10.5,5+score/550);if(frame%Math.max(25,Math.floor(58-score/55))===0)spawn();
+ objects.forEach(o=>o.y+=speed*1.55*dt);
+ for(let i=objects.length-1;i>=0;i--){
+  const o=objects[i];
+  if(o.lane===lane&&o.y>612&&o.y<720){
+   if(o.type==='car'){finish();return}
+   runCoins++;totalCoins++;localStorage.setItem('nr2coins',totalCoins);o.y=900;toast('+1 NOVČIĆ');
+  }
+  if(o.y>850){if(o.type==='car')score+=12;objects.splice(i,1)}
+ }
+ score+=.16*dt;updateHud();render();raf=requestAnimationFrame(tick);
+}
+function showPanel(html){$('panel').innerHTML=html;$('overlay').classList.remove('hidden')}
+function startGame(){
+ cancelAnimationFrame(raf);state='playing';lane=1;score=0;runCoins=0;speed=5;frame=0;objects=[];last=performance.now();
+ $('overlay').classList.add('hidden');$('hud').classList.remove('hidden');$('controls').classList.remove('hidden');updateHud();render();raf=requestAnimationFrame(tick);
+}
+function finish(){
+ state='over';cancelAnimationFrame(raf);best=Math.max(best,Math.floor(score));localStorage.setItem('nr2best',best);
+ $('hud').classList.add('hidden');$('controls').classList.add('hidden');
+ showPanel(`<div class="logo" style="font-size:38px">KRAJ IGRE</div><p class="desc">Rezultat: <b>${Math.floor(score)}</b><br>Novčići u ovoj partiji: <b>${runCoins}</b><br>Ukupno novčića: <b>${totalCoins}</b><br>Najbolji rezultat: <b>${best}</b></p><button class="primary" id="againBtn" type="button">IGRAJ PONOVO</button><div class="row"><button class="secondary" id="menuBtn" type="button">GLAVNI MENI</button><button class="secondary" id="garageBtn2" type="button">GARAŽA</button></div>`);
+ $('againBtn').addEventListener('click',startGame);$('menuBtn').addEventListener('click',menu);$('garageBtn2').addEventListener('click',garage);
+}
+function menu(){
+ state='menu';$('hud').classList.add('hidden');$('controls').classList.add('hidden');
+ showPanel(`<div class="logo">NEON<br>RUSH</div><div class="tag">ARCADE DRIVE · 2.0</div><p class="desc">Izbegavaj saobraćaj, skupljaj novčiće i pokušaj da oboriš rekord.<br>🏆 Rekord: <b>${best}</b> &nbsp; 🪙 Novčići: <b>${totalCoins}</b></p><button class="primary" id="startBtn" type="button">ZAPOČNI IGRU</button><div class="row"><button class="secondary" id="garageBtn" type="button">🚘 Garaža</button><button class="secondary" id="howBtn" type="button">❔ Kako se igra</button></div><div class="muted">Besplatna probna verzija</div>`);
+ $('startBtn').addEventListener('click',startGame);$('garageBtn').addEventListener('click',garage);$('howBtn').addEventListener('click',how);
+}
+function garage(){
+ state='menu';const c=cars[carChoice];
+ showPanel(`<div class="logo" style="font-size:36px">GARAŽA</div><p class="desc">Izaberi izgled svog vozila.<br>Trenutno izabrano: <b>${c.name}</b></p><div style="display:flex;gap:9px;margin:18px 0"><button class="secondary" id="car0" style="border-color:${cars[0].body};color:${cars[0].body}">CYAN</button><button class="secondary" id="car1" style="border-color:${cars[1].body};color:${cars[1].body}">VIOLET</button><button class="secondary" id="car2" style="border-color:${cars[2].body};color:${cars[2].body}">GOLD</button></div><p class="muted">Ukupno novčića: ${totalCoins}</p><button class="primary" id="backBtn" type="button">NAZAD</button>`);
+ cars.forEach((v,i)=>$('car'+i).addEventListener('click',()=>{carChoice=i;localStorage.setItem('nr2car',i);garage()}));
+ $('backBtn').addEventListener('click',menu);
+}
+function how(){
+ showPanel(`<div class="logo" style="font-size:36px">KAKO SE IGRA</div><p class="desc">◀ ▶ Pomeri automobil između tri trake.<br><br>Izbegavaj roze automobile i skupljaj zlatne novčiće.<br><br>Na računaru koristi strelice ili A i D. Na telefonu koristi dugmad ili prevuci prstom levo/desno.</p><button class="primary" id="backBtn" type="button">RAZUMEM</button>`);
+ $('backBtn').addEventListener('click',menu);
+}
+function move(d){if(state==='playing'){lane=Math.max(0,Math.min(2,lane+d));}}
+$('startBtn').addEventListener('click',startGame);
+$('garageBtn').addEventListener('click',garage);
+$('howBtn').addEventListener('click',how);
+$('left').addEventListener('pointerdown',e=>{e.preventDefault();move(-1)});
+$('right').addEventListener('pointerdown',e=>{e.preventDefault();move(1)});
+window.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')move(-1);if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')move(1);if(e.key==='Enter'&&state!=='playing')startGame()});
+let touchX=0;canvas.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});
+canvas.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>25)move(dx>0?1:-1)},{passive:true});
+render();
+})();
+</script>
+</body></html>
